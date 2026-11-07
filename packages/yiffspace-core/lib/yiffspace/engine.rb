@@ -9,5 +9,9 @@ module YiffSpace
     initializer("yiffspace.assets") do |app|
       app.config.assets.precompile += %w[yiffspace/application.css] if app.config.respond_to?(:assets)
     end
+
+    initializer("yiffspace.migration_hooks") do
+      ActiveSupport.on_load(:active_record) { ActiveRecord::Migration.prepend(YiffSpace::Concerns::MigrationHooks) }
+    end
   end
 end

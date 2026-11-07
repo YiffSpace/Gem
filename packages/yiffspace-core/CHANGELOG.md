@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Added `before`/`after` hooks to `ActiveRecord::Migration`
+  (`YiffSpace::Concerns::MigrationHooks`), for setup and cleanup around a
+  whole migration in either direction.
 - **Breaking:** renamed the gem from `yiffspace` to `yiffspace-core`, and split
   it further into standalone gems for complete modularity:
   [`yiffspace-config`](https://github.com/YiffSpace/Gem/tree/master/yiffspace-config)
