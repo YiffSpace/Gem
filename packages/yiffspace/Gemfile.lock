@@ -18,7 +18,7 @@ PATH
 PATH
   remote: ../yiffspace-config
   specs:
-    yiffspace-config (0.0.1)
+    yiffspace-config (0.1.0)
       activesupport (>= 7.1)
       zeitwerk (>= 2.6)
 
@@ -507,7 +507,7 @@ CHECKSUMS
   yiffspace (0.2.0)
   yiffspace-arel (0.0.1)
   yiffspace-auth (0.0.6)
-  yiffspace-config (0.0.1)
+  yiffspace-config (0.1.0)
   yiffspace-core (0.2.3)
   yiffspace-ext (0.0.1)
   yiffspace-fixers (0.0.5)
