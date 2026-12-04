@@ -27,6 +27,21 @@ class Config < YiffSpace::Config::Builder
 end
 ```
 
+Or, for a builder per env prefix (each prefix always gives back the same
+instance, with its own options):
+
+```ruby
+FemboyFans = YiffSpace::Config::Builder["FEMBOYFANS"]
+FemboyFans.config(:some_value, required: true)
+FemboyFans.some_value # from FEMBOYFANS_SOME_VALUE
+```
+
+A subclass uses the `CONFIG` prefix unless it sets `self.env_name = "..."`.
+
+Values come from `<PREFIX>_<NAME>`, or from the file at `<PREFIX>_<NAME>_FILE`
+(e.g. `/run/secrets/some_value`) if that's unset. Pass `file: false` to only
+allow the plain variable, or `env: false` to ignore ENV entirely.
+
 See `YiffSpace::Config::Builder` for the full API.
 
 ## Contributing

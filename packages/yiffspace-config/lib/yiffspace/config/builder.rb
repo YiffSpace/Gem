@@ -1,24 +1,55 @@
 # frozen_string_literal: true
 
 require("singleton")
-require("active_support/core_ext/module/attribute_accessors")
-require("active_support/hash_with_indifferent_access")
+require("concurrent/map")
+require("active_support/core_ext/class/attribute")
+require("active_support/core_ext/object/deep_dup")
+require("active_support/core_ext/hash/indifferent_access")
+require("active_support/core_ext/object/blank")
 
-# This is intended to only be used externally, it is NOT reusable, do not use it within this project, or attempt to use it multiple times!!
+# This is intended to only be used externally, do not use it within this project.
+# Either subclass it (`class Config < Builder`, prefix set with `self.env_name =`), or use
+# `Builder["PREFIX"]` for a separate builder per env prefix.
 module YiffSpace
   module Config
     class Builder
       include(Singleton)
 
-      cattr_accessor(:list, default: [])
-      cattr_accessor(:env_set, default: ActiveSupport::HashWithIndifferentAccess.new)
-      cattr_accessor(:unset, default: [])
-      cattr_accessor(:required, default: [])
-      cattr_accessor(:reviver_map, default: ActiveSupport::HashWithIndifferentAccess.new)
-      cattr_accessor(:subconfigs, default: ActiveSupport::HashWithIndifferentAccess.new { |h, k| h[k] = {} })
-      cattr_accessor(:env_name, default: "CONFIG")
+      STATE = %i[list env_set file_set unset required reviver_map subconfigs].freeze
 
-      def self.config(name, type = :string, env: true, required: false, blank: false, &block)
+      class_attribute(:list, default: [], instance_writer: false)
+      class_attribute(:env_set, default: ActiveSupport::HashWithIndifferentAccess.new, instance_writer: false)
+      class_attribute(:file_set, default: ActiveSupport::HashWithIndifferentAccess.new, instance_writer: false)
+      class_attribute(:unset, default: [], instance_writer: false)
+      class_attribute(:required, default: [], instance_writer: false)
+      class_attribute(:reviver_map, default: ActiveSupport::HashWithIndifferentAccess.new, instance_writer: false)
+      class_attribute(:subconfigs, default: ActiveSupport::HashWithIndifferentAccess.new { |h, k| h[k] = {} }, instance_writer: false)
+      class_attribute(:env_name, default: "CONFIG", instance_writer: false)
+
+      BUILDERS = Concurrent::Map.new
+
+      # Each subclass gets its own copy, so builders don't share options
+      def self.inherited(subclass)
+        super
+        STATE.each { |key| subclass.public_send("#{key}=", public_send(key).deep_dup) }
+      end
+
+      # One builder per prefix, always the same instance
+      def self.[](prefix)
+        prefix = prefix.to_s
+        BUILDERS.compute_if_absent(prefix) do
+          Class.new(Builder) { self.env_name = prefix }.instance.extend(InstanceDSL)
+        end
+      end
+
+      # Lets `Builder["PREFIX"].config(...)` work, since it hands out an instance rather than a class
+      module InstanceDSL
+        %i[config remove_config reviver subconfig ensure_required_set!].each do |method|
+          define_method(method) { |*args, **kwargs, &block| self.class.public_send(method, *args, **kwargs, &block) }
+        end
+      end
+
+      def self.config(name, type = :string, env: true, file: true, required: false, blank: false, &block)
         name = name.to_sym
         remove_config(name) if list.include?(name)
         list << name
@@ -36,7 +67,8 @@ module YiffSpace
           end
         end
         reviver(name, type) if type && type != :string
-        env_set[name] = env
+        env_set[name]  = env
+        file_set[name] = env && file
       end
 
       def self.remove_config(name, reviver: false)
@@ -46,8 +78,9 @@ module YiffSpace
         unset.delete(name)
         reviver_map.delete(name) if reviver
         env_set.delete(name)
-        remove_method(name)
-        remove_method("#{name}?") if method_defined?("#{name}?")
+        file_set.delete(name)
+        remove_method(name) if method_defined?(name, false)
+        remove_method("#{name}?") if method_defined?("#{name}?", false)
       end
 
       def env_or_value(name, args, blank: false, &)
@@ -61,8 +94,16 @@ module YiffSpace
         end
       end
 
+      # <prefix>_<NAME> wins over <prefix>_<NAME>_FILE, which is read with its trailing newline removed
       def env(name)
-        ENV.fetch("#{self.class.env_name}_#{name.to_s.upcase}", nil)
+        return nil unless env_set.fetch(name, true)
+
+        key   = "#{self.class.env_name}_#{name.to_s.upcase}"
+        value = ENV.fetch(key, nil)
+        return value unless value.nil? && file_set.fetch(name, true)
+
+        path = ENV.fetch("#{key}_FILE", nil)
+        File.read(path).chomp if path.present?
       end
 
       def self.reviver(name, type = nil, &block)
@@ -105,8 +146,8 @@ module YiffSpace
             @collected ||= []
           end
 
-          def self.config(name, type = :string, env: true, required: false, blank: false, &block)
-            collected << [:config, name, type, env, required, blank, block]
+          def self.config(name, type = :string, env: true, file: true, required: false, blank: false, &block)
+            collected << [:config, name, type, env, file, required, blank, block]
           end
 
           def self.reviver(name, type = nil, &block)
@@ -124,7 +165,7 @@ module YiffSpace
           case kind
           when :config
             full = (path + [name]).join("_").to_sym
-            config(full, args[0], env: args[1], required: args[2], blank: args[3], &args[4])
+            config(full, args[0], env: args[1], file: args[2], required: args[3], blank: args[4], &args[5])
           when :reviver
             full = (path + [name]).join("_").to_sym
             reviver(full, args[0], &args[1])
@@ -139,7 +180,7 @@ module YiffSpace
         required.each do |name|
           value = begin
             instance.public_send(name)
-          rescue StandardError
+          rescue StandardError, NotImplementedError
             nil
           end
           unset << name if value.blank?
@@ -182,7 +223,7 @@ module YiffSpace
         private
 
         def subconfig_path?(path)
-          node = Builder.subconfigs
+          node = @owner.subconfigs
           path.each do |p|
             return false unless node.key?(p)
 
