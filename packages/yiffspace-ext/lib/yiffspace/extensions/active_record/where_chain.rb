@@ -11,6 +11,7 @@ module YiffSpace
           like_all ilike_all not_like_all not_ilike_all
           like_any ilike_any not_like_any not_ilike_any
           has_bits not_has_bits
+          contains does_not_contain
         ].each do |method|
           define_method(method) do |conditions|
             build(conditions, method)
@@ -37,32 +38,40 @@ module YiffSpace
           build(conditions, :tsquery, ts_config)
         end
 
+        # an untyped '{...}' literal, so postgres casts it to the column's array type (an ARRAY[...] would be int[] or text[])
+        ARRAY_LITERAL = lambda do |value|
+          elements = Array(value).map { |v| v.nil? ? "NULL" : %("#{v.to_s.gsub(/["\\]/) { |c| "\\#{c}" }}") }
+          "{#{elements.join(',')}}"
+        end
+
         METHODS = {
-          lt:            ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].lt(value) },
-          lteq:          ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].lteq(value) },
-          gt:            ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].gt(value) },
-          gteq:          ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].gteq(value) },
-          between:       ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].between(value) },
-          not_between:   ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].not_between(value) },
-          in:            ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].in(value) },
-          not_in:        ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].not_in(value) },
-          like:          ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].matches(value.to_escaped_for_sql_like, ::Arel.sql("E'\\\\'"), true) },
-          ilike:         ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].matches(value.to_escaped_for_sql_like, ::Arel.sql("E'\\\\'"), false) },
-          not_like:      ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].does_not_match(value.to_escaped_for_sql_like, ::Arel.sql("E'\\\\'"), true) },
-          not_ilike:     ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].does_not_match(value.to_escaped_for_sql_like, ::Arel.sql("E'\\\\'"), false) },
-          like_all:      ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].matches_all(value.map(&:to_escaped_for_sql_like), ::Arel.sql("E'\\\\'"), true) },
-          ilike_all:     ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].matches_all(value.map(&:to_escaped_for_sql_like), ::Arel.sql("E'\\\\'"), false) },
-          not_like_all:  ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].does_not_match_all(value.map(&:to_escaped_for_sql_like), ::Arel.sql("E'\\\\'"), true) },
-          not_ilike_all: ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].does_not_match_all(value.map(&:to_escaped_for_sql_like), ::Arel.sql("E'\\\\'"), false) },
-          like_any:      ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].matches_any(value.map(&:to_escaped_for_sql_like), ::Arel.sql("E'\\\\'"), true) },
-          ilike_any:     ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].matches_any(value.map(&:to_escaped_for_sql_like), ::Arel.sql("E'\\\\'"), false) },
-          not_like_any:  ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].does_not_match_any(value.map(&:to_escaped_for_sql_like), ::Arel.sql("E'\\\\'"), true) },
-          not_ilike_any: ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].does_not_match_any(value.map(&:to_escaped_for_sql_like), ::Arel.sql("E'\\\\'"), false) },
-          regex:         ->(table_name, column, value, flags) { ::Arel::Table.new(table_name)[column].matches_regexp("(?#{flags})#{value.is_a?(Regexp) ? value.source : value}") },
-          not_regex:     ->(table_name, column, value, flags) { ::Arel::Table.new(table_name)[column].does_not_match_regexp("(?#{flags})#{value.is_a?(Regexp) ? value.source : value}") },
-          tsquery:       ->(table_name, column, value, ts_config) { ::Arel.sql("to_tsvector(:ts_config, :table) @@ plainto_tsquery(:ts_config, :value)", ts_config: ts_config, value: value, table: ::Arel.sql("#{table_name}.#{column}")) },
-          has_bits:      ->(table_name, column, value) { ::Arel.sql("(#{table_name}.#{column} & #{::Arel::Nodes.build_quoted(value).to_sql}) = #{::Arel::Nodes.build_quoted(value).to_sql}") },
-          not_has_bits:  ->(table_name, column, value) { ::Arel.sql("(#{table_name}.#{column} & #{::Arel::Nodes.build_quoted(value).to_sql}) != #{::Arel::Nodes.build_quoted(value).to_sql}") },
+          lt:               ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].lt(value) },
+          lteq:             ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].lteq(value) },
+          gt:               ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].gt(value) },
+          gteq:             ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].gteq(value) },
+          between:          ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].between(value) },
+          not_between:      ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].not_between(value) },
+          in:               ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].in(value) },
+          not_in:           ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].not_in(value) },
+          like:             ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].matches(value.to_escaped_for_sql_like, ::Arel.sql("E'\\\\'"), true) },
+          ilike:            ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].matches(value.to_escaped_for_sql_like, ::Arel.sql("E'\\\\'"), false) },
+          not_like:         ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].does_not_match(value.to_escaped_for_sql_like, ::Arel.sql("E'\\\\'"), true) },
+          not_ilike:        ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].does_not_match(value.to_escaped_for_sql_like, ::Arel.sql("E'\\\\'"), false) },
+          like_all:         ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].matches_all(value.map(&:to_escaped_for_sql_like), ::Arel.sql("E'\\\\'"), true) },
+          ilike_all:        ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].matches_all(value.map(&:to_escaped_for_sql_like), ::Arel.sql("E'\\\\'"), false) },
+          not_like_all:     ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].does_not_match_all(value.map(&:to_escaped_for_sql_like), ::Arel.sql("E'\\\\'"), true) },
+          not_ilike_all:    ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].does_not_match_all(value.map(&:to_escaped_for_sql_like), ::Arel.sql("E'\\\\'"), false) },
+          like_any:         ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].matches_any(value.map(&:to_escaped_for_sql_like), ::Arel.sql("E'\\\\'"), true) },
+          ilike_any:        ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].matches_any(value.map(&:to_escaped_for_sql_like), ::Arel.sql("E'\\\\'"), false) },
+          not_like_any:     ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].does_not_match_any(value.map(&:to_escaped_for_sql_like), ::Arel.sql("E'\\\\'"), true) },
+          not_ilike_any:    ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].does_not_match_any(value.map(&:to_escaped_for_sql_like), ::Arel.sql("E'\\\\'"), false) },
+          regex:            ->(table_name, column, value, flags) { ::Arel::Table.new(table_name)[column].matches_regexp("(?#{flags})#{value.is_a?(Regexp) ? value.source : value}") },
+          not_regex:        ->(table_name, column, value, flags) { ::Arel::Table.new(table_name)[column].does_not_match_regexp("(?#{flags})#{value.is_a?(Regexp) ? value.source : value}") },
+          tsquery:          ->(table_name, column, value, ts_config) { ::Arel.sql("to_tsvector(:ts_config, :table) @@ plainto_tsquery(:ts_config, :value)", ts_config: ts_config, value: value, table: ::Arel.sql("#{table_name}.#{column}")) },
+          has_bits:         ->(table_name, column, value) { ::Arel.sql("(#{table_name}.#{column} & #{::Arel::Nodes.build_quoted(value).to_sql}) = #{::Arel::Nodes.build_quoted(value).to_sql}") },
+          not_has_bits:     ->(table_name, column, value) { ::Arel.sql("(#{table_name}.#{column} & #{::Arel::Nodes.build_quoted(value).to_sql}) != #{::Arel::Nodes.build_quoted(value).to_sql}") },
+          contains:         ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].contains(ARRAY_LITERAL.call(value)) },
+          does_not_contain: ->(table_name, column, value) { ::Arel::Nodes::Not.new(::Arel::Table.new(table_name)[column].contains(ARRAY_LITERAL.call(value))) },
         }.freeze
 
         private

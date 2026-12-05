@@ -2,7 +2,7 @@
 
 Generic Ruby/ActiveRecord core extensions - `Object#to_b`/`#truthy?`/`#falsy?`,
 `Hash#to_open_hash`, `Enumerable#parallel`, `String#to_escaped_for_sql_like`,
-and the `.where` chain DSL (`.like`/`.ilike`/`.has_bits`/`.regex`/etc) - for
+and the `.where` chain DSL (`.like`/`.ilike`/`.has_bits`/`.regex`/`.contains`/etc) - for
 https://yiff.space and related projects. No dependency on `yiffspace` itself.
 
 ## Installation
