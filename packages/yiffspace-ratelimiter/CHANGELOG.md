@@ -1,4 +1,4 @@
-## Unreleased
+## 0.1.0
 
 - **Breaking:** talks to the new rate limit service in ServerConfig instead of envoyproxy/ratelimit. Checks take a
   host or url only, descriptors and `domain:` are gone.
