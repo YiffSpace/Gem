@@ -31,6 +31,8 @@ jobs:
             require: yiffspace/images
           #- dir: yiffspace-include
           #  require: yiffspace/include
+          - dir: yiffspace-ratelimiter
+            require: yiffspace/ratelimiter
           - dir: yiffspace-search
             require: yiffspace/search
           - dir: yiffspace-tables

@@ -14,6 +14,7 @@ everything.
 - [`yiffspace-user`](packages/yiffspace-user) - User/Current/Resolvable concerns, depends on `yiffspace-core`
 - [`yiffspace-search`](packages/yiffspace-search) - query-param search DSL, depends on `yiffspace-core`/`yiffspace-ext`/`yiffspace-user`
 - [`yiffspace-include`](packages/yiffspace-include) - global-constant aliases, loads whichever of the above happen to be installed
+- [`yiffspace-ratelimiter`](packages/yiffspace-ratelimiter) - client for envoyproxy/ratelimit, no dependency on the rest
 - [`yiffspace-auth`](packages/yiffspace-auth) - Logto-based auth engine, depends on `yiffspace-core`
 - [`yiffspace-fixers`](packages/yiffspace-fixers) - one-time `db/fixes` scripts, depends on `yiffspace-core`
 
