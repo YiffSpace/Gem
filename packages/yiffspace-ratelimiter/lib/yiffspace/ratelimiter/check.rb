@@ -2,9 +2,8 @@
 
 module YiffSpace
   class RateLimiter
-    # remaining is what's left in the current window, nil when nothing limits it.
-    # retry_after is how long until it's worth checking again in seconds, 0 when allowed
-    Check = Data.define(:allowed, :remaining, :retry_after) do
+    # limit is the host's limit, nil when it isn't limited. retry_after is how long until it can go in seconds, 0 when allowed
+    Check = Data.define(:allowed, :limit, :retry_after) do
       alias_method(:allowed?, :allowed)
     end
   end
