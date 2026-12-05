@@ -28,3 +28,5 @@ jobs:
       - uses: rubygems/release-gem@v1
         with:
           working-directory: packages/yiffspace-fixers
+          # who owns it on rubygems.org, needed for trusted publishing to create a new gem
+          owner: 244475
