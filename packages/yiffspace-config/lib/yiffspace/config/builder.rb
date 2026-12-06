@@ -25,6 +25,7 @@ module YiffSpace
       class_attribute(:reviver_map, default: ActiveSupport::HashWithIndifferentAccess.new, instance_writer: false)
       class_attribute(:subconfigs, default: ActiveSupport::HashWithIndifferentAccess.new { |h, k| h[k] = {} }, instance_writer: false)
       class_attribute(:env_name, default: "CONFIG", instance_writer: false)
+      class_attribute(:unused_env_handler, default: nil, instance_writer: false)
 
       BUILDERS = Concurrent::Map.new
 
@@ -44,7 +45,7 @@ module YiffSpace
 
       # Lets `Builder["PREFIX"].config(...)` work, since it hands out an instance rather than a class
       module InstanceDSL
-        %i[config remove_config reviver subconfig ensure_required_set!].each do |method|
+        %i[config remove_config reviver subconfig ensure_required_set! unused_env on_unused_env check_unused_env!].each do |method|
           define_method(method) { |*args, **kwargs, &block| self.class.public_send(method, *args, **kwargs, &block) }
         end
       end
@@ -175,7 +176,22 @@ module YiffSpace
         end
       end
 
+      # Called with (name, value) for each unused <prefix>_ variable, by check_unused_env! and
+      # ensure_required_set!. Options are usually defined after this, so it can't run right away.
+      def self.on_unused_env(&block)
+        raise(ArgumentError, "block required") unless block
+
+        self.unused_env_handler = block
+      end
+
+      def self.check_unused_env!
+        return if unused_env_handler.nil?
+
+        unused_env.each { |name| unused_env_handler.call(name, ENV.fetch(name)) }
+      end
+
       def self.ensure_required_set!
+        check_unused_env!
         unset = []
         required.each do |name|
           value = begin
@@ -187,6 +203,20 @@ module YiffSpace
         end
 
         raise("Missing required configuration options: #{unset.join(', ')}") if unset.any?
+      end
+
+      # <prefix>_ variables in ENV that no option reads, e.g. typos or options that were removed.
+      # Variables for `env: false` options are included, since they're ignored.
+      def self.unused_env
+        known = list.each_with_object(Set.new) do |name, set|
+          next unless env_set.fetch(name, true)
+
+          key = "#{env_name}_#{name.to_s.upcase}"
+          set << key
+          set << "#{key}_FILE" if file_set.fetch(name, true)
+        end
+
+        ENV.keys.select { |key| key.start_with?("#{env_name}_") }.reject { |key| known.include?(key) }.sort
       end
 
       def present?(*names)

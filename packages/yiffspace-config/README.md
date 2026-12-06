@@ -42,6 +42,26 @@ Values come from `<PREFIX>_<NAME>`, or from the file at `<PREFIX>_<NAME>_FILE`
 (e.g. `/run/secrets/some_value`) if that's unset. Pass `file: false` to only
 allow the plain variable, or `env: false` to ignore ENV entirely.
 
+`unused_env` lists `<PREFIX>_` variables that don't map to any option, which
+is handy for catching typos or leftovers from removed options:
+
+```ruby
+warn("Unused config variables: #{Config.unused_env.join(', ')}") if Config.unused_env.any?
+```
+
+Or set a handler, called for each one by `check_unused_env!` and
+`ensure_required_set!`:
+
+```ruby
+class Config < YiffSpace::Config::Builder
+  on_unused_env { |name, _value| warn("Unused config variable: #{name}") }
+
+  config(:some_value, required: true)
+end
+
+Config.ensure_required_set!
+```
+
 See `YiffSpace::Config::Builder` for the full API.
 
 ## Contributing

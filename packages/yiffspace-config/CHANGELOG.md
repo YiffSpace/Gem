@@ -1,4 +1,11 @@
-## Unreleased
+## 0.1.1
+
+- Added `unused_env`, which lists `<prefix>_` variables in ENV that don't map
+  to any option (typos, removed options, or options with `env: false`).
+- Added `on_unused_env { |name, value| ... }`, a handler called for each of
+  those by `check_unused_env!` and `ensure_required_set!`.
+
+## 0.1.0
 
 - Added `Builder["PREFIX"]`, which returns one builder instance per env prefix,
   so several configs can live side by side.
