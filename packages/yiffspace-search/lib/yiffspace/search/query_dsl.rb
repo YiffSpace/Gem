@@ -14,8 +14,9 @@ module YiffSpace
         @no_dates = false
       end
 
-      def custom(param, proc, not: false, multi: false, &block)
-        @fields << [param, nil, proc, block, { not: binding.local_variable_get(:not), multi: multi }]
+      # type isn't used for searching, it's for things that list the params, like api documentation
+      def custom(param, proc, type: nil, not: false, multi: false, &block)
+        @fields << [param, nil, proc, block, { type: type, not: binding.local_variable_get(:not), multi: multi }]
         self
       end
 
