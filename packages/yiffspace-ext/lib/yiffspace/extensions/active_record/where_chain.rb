@@ -33,9 +33,12 @@ module YiffSpace
           build(conditions, :not_regex, flags)
         end
 
-        def tsquery(conditions = {}, ts_config: "english", **kwargs)
+        # vector: a stored tsvector column to match instead of parsing the column on every row
+        # fallback_index: false keeps the stop word fallback off trigram indexes, which match far too many rows for
+        #   common words. Use it when the query is ordered by another indexed column
+        def tsquery(conditions = {}, ts_config: "english", vector: nil, fallback_index: true, **kwargs)
           conditions.merge!(kwargs) if conditions.is_a?(::Hash)
-          build(conditions, :tsquery, ts_config)
+          build(conditions, :tsquery, ts_config, vector, fallback_index)
         end
 
         # an untyped '{...}' literal, so postgres casts it to the column's array type (an ARRAY[...] would be int[] or text[])
@@ -43,6 +46,8 @@ module YiffSpace
           elements = Array(value).map { |v| v.nil? ? "NULL" : %("#{v.to_s.gsub(/["\\]/) { |c| "\\#{c}" }}") }
           "{#{elements.join(',')}}"
         end
+
+        TSQUERY_FALLBACK_MAX_WORDS = 3
 
         METHODS = {
           lt:               ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].lt(value) },
@@ -67,7 +72,7 @@ module YiffSpace
           not_ilike_any:    ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].does_not_match_any(value.map(&:to_escaped_for_sql_like), ::Arel.sql("E'\\\\'"), false) },
           regex:            ->(table_name, column, value, flags) { ::Arel::Table.new(table_name)[column].matches_regexp("(?#{flags})#{value.is_a?(Regexp) ? value.source : value}") },
           not_regex:        ->(table_name, column, value, flags) { ::Arel::Table.new(table_name)[column].does_not_match_regexp("(?#{flags})#{value.is_a?(Regexp) ? value.source : value}") },
-          tsquery:          ->(table_name, column, value, ts_config) { ::Arel.sql("to_tsvector(:ts_config, :table) @@ plainto_tsquery(:ts_config, :value)", ts_config: ts_config, value: value, table: ::Arel.sql("#{table_name}.#{column}")) },
+          tsquery:          ->(table_name, column, value, ts_config, vector = nil, _fallback_index = true) { ::Arel.sql("#{vector ? "#{table_name}.#{vector}" : "to_tsvector(:ts_config, #{table_name}.#{column})"} @@ plainto_tsquery(:ts_config, :value)", ts_config: ts_config, value: value) },
           has_bits:         ->(table_name, column, value) { ::Arel.sql("(#{table_name}.#{column} & #{::Arel::Nodes.build_quoted(value).to_sql}) = #{::Arel::Nodes.build_quoted(value).to_sql}") },
           not_has_bits:     ->(table_name, column, value) { ::Arel.sql("(#{table_name}.#{column} & #{::Arel::Nodes.build_quoted(value).to_sql}) != #{::Arel::Nodes.build_quoted(value).to_sql}") },
           contains:         ->(table_name, column, value) { ::Arel::Table.new(table_name)[column].contains(ARRAY_LITERAL.call(value)) },
@@ -82,10 +87,31 @@ module YiffSpace
           parsed_conditions = normalize_conditions(conditions, model)
 
           arel_conditions = parsed_conditions.map do |(table_name, column), value|
-            METHODS.fetch(method).call(table_name, column, value, *extra)
+            if method == :tsquery && empty_tsquery?(model, value, extra.first)
+              tsquery_fallback(table_name, column, value, extra.last)
+            else
+              METHODS.fetch(method).call(table_name, column, value, *extra)
+            end
           end.reduce(:and)
 
           @scope.where(arel_conditions)
+        end
+
+        # Postgres leaves stop words like "myself" out of a query, so one of only stop words would never match anything
+        def empty_tsquery?(model, value, ts_config)
+          return false if value.blank?
+
+          model.connection.select_value(model.sanitize_sql_array(["SELECT numnode(plainto_tsquery(?::regconfig, ?)) = 0", ts_config, value.to_s]))
+        end
+
+        # Those are searched for as a substring of just their words. Nothing is left of punctuation or emoji, and long
+        # phrases of stop words are slow and rarely useful, so those match nothing
+        def tsquery_fallback(table_name, column, value, fallback_index)
+          words = value.to_s.downcase.gsub(/[^\p{L}\p{N}]+/, " ").split
+          return ::Arel.sql("FALSE") if words.empty? || words.size > TSQUERY_FALLBACK_MAX_WORDS
+
+          target = fallback_index ? "lower(#{table_name}.#{column})" : "lower(#{table_name}.#{column} || '')"
+          ::Arel.sql("#{target} LIKE :value", value: "%#{words.join(' ')}%")
         end
 
         def normalize_conditions(conditions, model, table_name = nil)
