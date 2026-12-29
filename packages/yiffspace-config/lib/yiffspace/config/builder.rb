@@ -15,7 +15,7 @@ module YiffSpace
     class Builder
       include(Singleton)
 
-      STATE = %i[list env_set file_set unset required reviver_map subconfigs].freeze
+      STATE = %i[list env_set file_set unset required reviver_map subconfigs default_blocks].freeze
 
       class_attribute(:list, default: [], instance_writer: false)
       class_attribute(:env_set, default: ActiveSupport::HashWithIndifferentAccess.new, instance_writer: false)
@@ -24,6 +24,7 @@ module YiffSpace
       class_attribute(:required, default: [], instance_writer: false)
       class_attribute(:reviver_map, default: ActiveSupport::HashWithIndifferentAccess.new, instance_writer: false)
       class_attribute(:subconfigs, default: ActiveSupport::HashWithIndifferentAccess.new { |h, k| h[k] = {} }, instance_writer: false)
+      class_attribute(:default_blocks, default: {}, instance_writer: false)
       class_attribute(:env_name, default: "CONFIG", instance_writer: false)
       class_attribute(:unused_env_handler, default: nil, instance_writer: false)
 
@@ -45,7 +46,7 @@ module YiffSpace
 
       # Lets `Builder["PREFIX"].config(...)` work, since it hands out an instance rather than a class
       module InstanceDSL
-        %i[config remove_config reviver subconfig ensure_required_set! unused_env on_unused_env check_unused_env!].each do |method|
+        %i[config remove_config config_source reviver subconfig ensure_required_set! unused_env on_unused_env check_unused_env!].each do |method|
           define_method(method) { |*args, **kwargs, &block| self.class.public_send(method, *args, **kwargs, &block) }
         end
       end
@@ -55,7 +56,9 @@ module YiffSpace
         remove_config(name) if list.include?(name)
         list << name
         self.required << name if required
-        if block.nil?
+        if block
+          default_blocks[name] = block
+        else
           unset << name
           block = -> { raise(NotImplementedError, "Config option #{name} is not set") }
         end
@@ -77,11 +80,29 @@ module YiffSpace
         list.delete(name)
         required.delete(name)
         unset.delete(name)
+        default_blocks.delete(name)
         reviver_map.delete(name) if reviver
         env_set.delete(name)
         file_set.delete(name)
         remove_method(name) if method_defined?(name, false)
         remove_method("#{name}?") if method_defined?("#{name}?", false)
+      end
+
+      # Source of the block given to `config`, including its braces or do/end. nil if the option has no
+      # block, or its source isn't available (e.g. `&:sym`, eval, irb). CRuby only.
+      def self.config_source(name)
+        block = default_blocks[name.to_sym]
+        iseq  = block && RubyVM::InstructionSequence.of(block)
+        path  = iseq&.absolute_path
+        return nil unless path && File.file?(path)
+
+        # Columns are byte offsets, and are what tells apart several blocks on one line
+        first_line, first_column, last_line, last_column = iseq.to_a[4][:code_location]
+        lines     = File.readlines(path, encoding: Encoding::UTF_8)[(first_line - 1)..(last_line - 1)]
+        indent    = lines.first[/\A[ \t]*/]
+        lines[-1] = lines.last.byteslice(0, last_column)
+        lines[0]  = lines.first.byteslice(first_column..)
+        lines.map { |line| line.delete_prefix(indent) }.join
       end
 
       def env_or_value(name, args, blank: false, &)
